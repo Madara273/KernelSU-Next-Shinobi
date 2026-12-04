@@ -11,6 +11,9 @@ plugins {
     alias(libs.plugins.lsplugin.cmaker)
 }
 
+val managerAbis = providers.gradleProperty("managerAbis").orNull
+    ?.split(",") ?: listOf("arm64-v8a", "x86_64", "riscv64")
+
 cmaker {
     default {
         arguments.addAll(
@@ -18,7 +21,7 @@ cmaker {
                 "-DANDROID_STL=none",
             )
         )
-        abiFilters("arm64-v8a", "x86_64", "riscv64")
+        abiFilters(*managerAbis.toTypedArray())
     }
     buildTypes {
         if (it.name == "release") {
@@ -71,7 +74,7 @@ subprojects {
                     versionName = managerVersionName
                 }
                 ndk {
-                    abiFilters += listOf("arm64-v8a", "x86_64", "riscv64")
+                    abiFilters += managerAbis
                 }
             }
 
