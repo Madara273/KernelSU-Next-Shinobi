@@ -7,8 +7,10 @@ Build the ARM64 Shinobi release manager and its components from source.
 
 Usage: ./build.sh
 
-Requires: Android SDK (API 36), NDK r29, Java 21+, Rust with the
- aarch64-linux-android target, libclang, and Docker or Podman for the DDK.
+Automatically installs host dependencies, JDK 21, Rust, Android SDK/NDK
+and Docker on Linux x86_64 (apt/dnf/pacman). Requires Internet and sudo
+for missing system packages. Android SDK licenses are accepted automatically.
+The private signing files listed below must be supplied separately.
 
 Environment:
  JAVA_HOME          Full JDK 21+ (autodetected from javac or /usr/lib/jvm)
@@ -36,6 +38,9 @@ fail() { echo "Error: $*" >&2; exit 1; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$root"
 export PATH="$HOME/.cargo/bin:$PATH"
+# shellcheck source=scripts/setup-build-env.sh
+source "$root/scripts/setup-build-env.sh"
+setup_build_environment "$root"
 usable_jdk() {
     [[ -x $1/bin/java && -x $1/bin/javac && -x $1/bin/keytool ]] || return 1
     local runtime_major compiler_major
@@ -61,7 +66,8 @@ else
     done
     [[ -n ${JAVA_HOME:-} ]] || fail 'Install a full JDK 21+ or set JAVA_HOME to one (java and javac are required)'
 fi
-export JAVA_HOME=$(cd "$JAVA_HOME" && pwd -P)
+JAVA_HOME=$(cd "$JAVA_HOME" && pwd -P)
+export JAVA_HOME
 export PATH="$JAVA_HOME/bin:$PATH"
 export ANDROID_HOME=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/.local/android-sdk}}
 export ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk/29.0.14206865}}
@@ -102,7 +108,14 @@ else
         done
     fi
     [[ $engine == docker || $engine == podman ]] || fail 'Install Docker/Podman, or set DDK_ROOTFS to an extracted official DDK image'
-    "$engine" info >/dev/null || fail "$engine is not ready"
+    engine_cmd=("$engine")
+    if ! "$engine" info >/dev/null 2>&1; then
+        if [[ $engine == docker ]]; then
+            if command -v systemctl >/dev/null; then as_root systemctl start docker; fi
+            engine_cmd=(as_root docker)
+        fi
+        "${engine_cmd[@]}" info >/dev/null || fail "$engine is not ready"
+    fi
 fi
 
 mkdir -p "$out"
@@ -127,6 +140,8 @@ exec > >(tee "$out/build.log") 2>&1
 printf 'Building Shinobi ARM64: %s (%s jobs)\nJDK: %s\n' "$kmi" "$jobs" "$JAVA_HOME"
 
 # Use exactly the prepared DDK and module targets used by upstream CI.
+# Variables are expanded by the shell inside the DDK environment.
+# shellcheck disable=SC2016
 ddk_build='
 set -euo pipefail
 cd "$1/kernel"
@@ -147,7 +162,7 @@ if [[ -n ${DDK_ROOTFS:-} ]]; then
         --setenv GIT_CONFIG_VALUE_0 "$work" \
         /bin/bash -c "$ddk_build" -- "$work" "$kmi" "$jobs"
 else
-    "$engine" run --rm --user "$(id -u):$(id -g)" \
+    "${engine_cmd[@]}" run --rm --user "$(id -u):$(id -g)" \
         -e HOME=/tmp -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory \
         -e "GIT_CONFIG_VALUE_0=$work" \
         -v "$root:$root:ro" -v "$work:$work" -w "$work" \
@@ -183,7 +198,7 @@ cp "$CARGO_TARGET_DIR/aarch64-linux-android/release/ksud" \
     export ORG_GRADLE_PROJECT_KEYSTORE_PASSWORD="$password"
     export ORG_GRADLE_PROJECT_KEY_ALIAS="$alias"
     export ORG_GRADLE_PROJECT_KEY_PASSWORD="$password"
-    ./gradlew --no-daemon --console=plain -Dorg.gradle.java.home="$JAVA_HOME" \
+    env -u JDK_JAVA_OPTIONS -u JAVA_TOOL_OPTIONS -u _JAVA_OPTIONS ./gradlew --no-daemon --console=plain -Dorg.gradle.java.home="$JAVA_HOME" \
         -PmanagerAbis=arm64-v8a assembleRelease
 )
 
