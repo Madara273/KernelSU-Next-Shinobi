@@ -1,5 +1,7 @@
 package com.rifsxd.ksunext.ui.screen
 
+import com.rifsxd.ksunext.ui.navigation.*
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -12,11 +14,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
@@ -38,6 +41,8 @@ import com.rifsxd.ksunext.ui.LocalNavBarEnabled
 import com.rifsxd.ksunext.ui.LocalScrollState
 import com.rifsxd.ksunext.ui.rememberScrollConnection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -45,19 +50,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
-import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.ListItemDefaults
-import com.maxkeppeker.sheets.core.models.base.Header
-import com.maxkeppeker.sheets.core.models.base.IconSource
-import com.maxkeppeker.sheets.core.models.base.rememberUseCaseState
-import com.maxkeppeler.sheets.list.ListDialog
-import com.maxkeppeler.sheets.list.models.ListOption
-import com.maxkeppeler.sheets.list.models.ListSelection
-import com.ramcosta.composedestinations.annotation.Destination
-import com.ramcosta.composedestinations.annotation.RootGraph
-import com.ramcosta.composedestinations.generated.destinations.*
-import com.ramcosta.composedestinations.navigation.DestinationsNavigator
-import com.ramcosta.composedestinations.navigation.EmptyDestinationsNavigator
 import com.rifsxd.ksunext.BuildConfig
 import com.rifsxd.ksunext.Natives
 import com.rifsxd.ksunext.R
@@ -70,16 +63,19 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
+private val SettingsGroupTopShape = stackShape(isFirst = true)
+private val SettingsGroupMiddleShape = stackShape()
+private val SettingsGroupBottomShape = stackShape(isLast = true)
+
 /**
  * @author weishu
  * @date 2023/1/1.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-@Destination<RootGraph>
 @Composable
 fun SettingScreen(navigator: DestinationsNavigator) {
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
-    val snackBarHost = LocalSnackbarHost.current
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val snackBarHost = remember { SnackbarHostState() }
 
     val isManager = Natives.isManager
     val ksuVersion = if (isManager) Natives.version else null
@@ -167,7 +163,7 @@ fun SettingScreen(navigator: DestinationsNavigator) {
         topBar = {
             TopBar(scrollBehavior = scrollBehavior)
         },
-        snackbarHost = { SnackbarHost(snackBarHost, modifier = Modifier.padding(bottom = navBarPadding)) },
+        snackbarHost = { ExpressiveSnackbarHost(snackBarHost, modifier = Modifier.padding(bottom = navBarPadding)) },
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     ) { innerPadding ->
         Column(
@@ -249,220 +245,219 @@ private fun KernelFeaturesCard(
     val selinuxHideSupported = selinuxHideStatus == "supported"
     val avcSpoofSupported = avcSpoofStatus == "supported"
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        SectionTitle(stringResource(R.string.settings_kernel_features))
+        var umountChecked by rememberSaveable {
+            mutableStateOf(Natives.isDefaultUmountModules())
+        }
+
+        SwitchItem(
+            icon = Icons.Filled.FolderDelete,
+            title = stringResource(R.string.settings_umount_modules_default),
+            summary = stringResource(R.string.settings_umount_modules_default_summary),
+            checked = umountChecked,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupTopShape
         ) {
-            var umountChecked by rememberSaveable {
-                mutableStateOf(Natives.isDefaultUmountModules())
+            if (Natives.setDefaultUmountModules(it)) {
+                umountChecked = it
             }
+        }
 
-            SwitchItem(
-                icon = Icons.Filled.FolderDelete,
-                title = stringResource(R.string.settings_umount_modules_default),
-                summary = stringResource(R.string.settings_umount_modules_default_summary),
-                checked = umountChecked,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) {
-                if (Natives.setDefaultUmountModules(it)) {
-                    umountChecked = it
-                }
+        var isSuEnabled by rememberSaveable {
+            mutableStateOf(Natives.isSuEnabled())
+        }
+        val suCompatSummary = when (suCompatStatus) {
+            "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+            "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+            "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+            else -> stringResource(R.string.settings_enable_su_summary)
+        }
+        SwitchItem(
+            icon = Icons.Filled.RemoveModerator,
+            title = stringResource(R.string.settings_enable_su),
+            summary = suCompatSummary,
+            checked = isSuEnabled,
+            enabled = suCompatSupported,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupMiddleShape
+        ) { checked ->
+            val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            if (Natives.setSuEnabled(checked)) {
+                execKsud("feature save", true)
+                prefsLocal.edit { putInt("su_compat_mode", if (checked) 0 else 2) }
+                isSuEnabled = checked
             }
+        }
 
-            var isSuEnabled by rememberSaveable {
-                mutableStateOf(Natives.isSuEnabled())
+        var isKernelUmountEnabled by rememberSaveable {
+            mutableStateOf(Natives.isKernelUmountEnabled())
+        }
+        val kernelUmountSummary = when (kernelUmountStatus) {
+            "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+            "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+            "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+            else -> stringResource(id = R.string.settings_enable_kernel_umount_summary)
+        }
+        SwitchItem(
+            icon = Icons.Filled.RemoveCircle,
+            title = stringResource(id = R.string.settings_enable_kernel_umount),
+            summary = kernelUmountSummary,
+            checked = isKernelUmountEnabled,
+            enabled = kernelUmountSupported,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupMiddleShape
+        ) { checked ->
+            val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            if (Natives.setKernelUmountEnabled(checked)) {
+                execKsud("feature save", true)
+                prefsLocal.edit { putInt("kernel_umount_mode", if (checked) 0 else 2) }
+                isKernelUmountEnabled = checked
             }
-            val suCompatSummary = when (suCompatStatus) {
-                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                else -> stringResource(R.string.settings_enable_su_summary)
+        }
+
+        val sulogSummary = when (sulogStatusParam) {
+            "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+            "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+            "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+            else -> stringResource(id = R.string.settings_sulog_summary)
+        }
+        SwitchItem(
+            icon = Icons.AutoMirrored.Filled.Article,
+            title = stringResource(id = R.string.settings_sulog),
+            summary = sulogSummary,
+            checked = isSulogEnabled,
+            enabled = sulogSupported,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupMiddleShape
+        ) { checked ->
+            if (execKsud("feature set sulog ${if (checked) 1 else 0}", true)) {
+                execKsud("feature save", true)
+                onSulogEnabledChange(checked)
             }
-            SwitchItem(
-                icon = Icons.Filled.RemoveModerator,
-                title = stringResource(R.string.settings_enable_su),
-                summary = suCompatSummary,
-                checked = isSuEnabled,
-                enabled = suCompatSupported,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) { checked ->
+        }
+
+        var isAdbRootEnabled by rememberSaveable {
+            mutableStateOf(Natives.isAdbRootEnabled())
+        }
+        val adbRootSummary = when (adbRootStatus) {
+            "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+            "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+            "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+            else -> stringResource(id = R.string.settings_adb_root_summary)
+        }
+        SwitchItem(
+            icon = Icons.Filled.Usb,
+            title = stringResource(id = R.string.settings_adb_root),
+            summary = adbRootSummary,
+            checked = isAdbRootEnabled,
+            enabled = adbRootSupported,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupMiddleShape
+        ) { checked ->
+            val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            if (Natives.setAdbRootEnabled(checked)) {
+                execKsud("feature save", true)
+                prefsLocal.edit { putInt("adb_root_mode", if (checked) 0 else 2) }
+                com.topjohnwu.superuser.ShellUtils.fastCmd("setprop ctl.restart adbd")
+                isAdbRootEnabled = checked
+            }
+        }
+
+        val shellSuAdbOnlySummary = when (shellSuAdbOnlyStatusParam) {
+            "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+            "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+            "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+            else -> stringResource(id = R.string.settings_shell_su_adb_only_summary)
+        }
+        SwitchItem(
+            icon = Icons.Filled.VerifiedUser,
+            title = stringResource(id = R.string.settings_shell_su_adb_only),
+            summary = shellSuAdbOnlySummary,
+            checked = isShellSuAdbOnlyEnabled,
+            enabled = shellSuAdbOnlySupported,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupMiddleShape
+        ) { checked ->
+            if (execKsud("feature set shell_su_adb_only ${if (checked) 1 else 0}", true)) {
+                execKsud("feature save", true)
+                onShellSuAdbOnlyEnabledChange(checked)
+            }
+        }
+
+        var isSelinuxHideEnabled by rememberSaveable {
+            mutableStateOf(Natives.isSelinuxHideEnabled())
+        }
+        val selinuxHideSummary = when (selinuxHideStatus) {
+            "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+            "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+            "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+            else -> stringResource(id = R.string.settings_selinux_hide_summary)
+        }
+        SwitchItem(
+            icon = Icons.Filled.Policy,
+            title = stringResource(id = R.string.settings_selinux_hide),
+            summary = selinuxHideSummary,
+            checked = isSelinuxHideEnabled,
+            enabled = selinuxHideSupported,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupMiddleShape
+        ) { checked ->
+            scope.launch(Dispatchers.IO) {
                 val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                if (Natives.setSuEnabled(checked)) {
-                    execKsud("feature save", true)
-                    prefsLocal.edit { putInt("su_compat_mode", if (checked) 0 else 2) }
-                    isSuEnabled = checked
-                }
-            }
-
-            var isKernelUmountEnabled by rememberSaveable {
-                mutableStateOf(Natives.isKernelUmountEnabled())
-            }
-            val kernelUmountSummary = when (kernelUmountStatus) {
-                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                else -> stringResource(id = R.string.settings_enable_kernel_umount_summary)
-            }
-            SwitchItem(
-                icon = Icons.Filled.RemoveCircle,
-                title = stringResource(id = R.string.settings_enable_kernel_umount),
-                summary = kernelUmountSummary,
-                checked = isKernelUmountEnabled,
-                enabled = kernelUmountSupported,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) { checked ->
-                val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                if (Natives.setKernelUmountEnabled(checked)) {
-                    execKsud("feature save", true)
-                    prefsLocal.edit { putInt("kernel_umount_mode", if (checked) 0 else 2) }
-                    isKernelUmountEnabled = checked
-                }
-            }
-
-            val sulogSummary = when (sulogStatusParam) {
-                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                else -> stringResource(id = R.string.settings_sulog_summary)
-            }
-            SwitchItem(
-                icon = Icons.AutoMirrored.Filled.Article,
-                title = stringResource(id = R.string.settings_sulog),
-                summary = sulogSummary,
-                checked = isSulogEnabled,
-                enabled = sulogSupported,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) { checked ->
-                if (execKsud("feature set sulog ${if (checked) 1 else 0}", true)) {
-                    execKsud("feature save", true)
-                    onSulogEnabledChange(checked)
-                }
-            }
-
-            var isAdbRootEnabled by rememberSaveable {
-                mutableStateOf(Natives.isAdbRootEnabled())
-            }
-            val adbRootSummary = when (adbRootStatus) {
-                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                else -> stringResource(id = R.string.settings_adb_root_summary)
-            }
-            SwitchItem(
-                icon = Icons.Filled.Usb,
-                title = stringResource(id = R.string.settings_adb_root),
-                summary = adbRootSummary,
-                checked = isAdbRootEnabled,
-                enabled = adbRootSupported,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) { checked ->
-                val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                if (Natives.setAdbRootEnabled(checked)) {
-                    execKsud("feature save", true)
-                    prefsLocal.edit { putInt("adb_root_mode", if (checked) 0 else 2) }
-                    com.topjohnwu.superuser.ShellUtils.fastCmd("setprop ctl.restart adbd")
-                    isAdbRootEnabled = checked
-                }
-            }
-
-            val shellSuAdbOnlySummary = when (shellSuAdbOnlyStatusParam) {
-                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                else -> stringResource(id = R.string.settings_shell_su_adb_only_summary)
-            }
-            SwitchItem(
-                icon = Icons.Filled.VerifiedUser,
-                title = stringResource(id = R.string.settings_shell_su_adb_only),
-                summary = shellSuAdbOnlySummary,
-                checked = isShellSuAdbOnlyEnabled,
-                enabled = shellSuAdbOnlySupported,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) { checked ->
-                if (execKsud("feature set shell_su_adb_only ${if (checked) 1 else 0}", true)) {
-                    execKsud("feature save", true)
-                    onShellSuAdbOnlyEnabledChange(checked)
-                }
-            }
-
-            var isSelinuxHideEnabled by rememberSaveable {
-                mutableStateOf(Natives.isSelinuxHideEnabled())
-            }
-            val selinuxHideSummary = when (selinuxHideStatus) {
-                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                else -> stringResource(id = R.string.settings_selinux_hide_summary)
-            }
-            SwitchItem(
-                icon = Icons.Filled.Policy,
-                title = stringResource(id = R.string.settings_selinux_hide),
-                summary = selinuxHideSummary,
-                checked = isSelinuxHideEnabled,
-                enabled = selinuxHideSupported,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) { checked ->
-                scope.launch(Dispatchers.IO) {
-                    val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                    val status = Natives.setSelinuxHideEnabled(checked)
-                    execKsud("feature save", true)
-                    prefsLocal.edit { putInt("selinux_hide_mode", if (checked) 0 else 2) }
-                    isSelinuxHideEnabled = checked
-                    when (status) {
-                        0 -> {}
-                        -OsConstants.EAGAIN -> {
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(
-                                    context, R.string.settings_selinux_hide_reboot_required,
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
+                val status = Natives.setSelinuxHideEnabled(checked)
+                execKsud("feature save", true)
+                prefsLocal.edit { putInt("selinux_hide_mode", if (checked) 0 else 2) }
+                isSelinuxHideEnabled = checked
+                when (status) {
+                    0 -> {}
+                    -OsConstants.EAGAIN -> {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                context, R.string.settings_selinux_hide_reboot_required,
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
+                    }
 
-                        else -> {
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(
-                                    context, context.getString(R.string.settings_selinux_hide_failed, status),
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
+                    else -> {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                context, context.getString(R.string.settings_selinux_hide_failed, status),
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
                     }
                 }
             }
+        }
 
-            var isAvcSpoofEnabled by rememberSaveable {
-                mutableStateOf(Natives.isAvcSpoofEnabled())
-            }
-            val avcSpoofSummary = when (avcSpoofStatus) {
-                "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
-                "managed" -> stringResource(id = R.string.feature_status_managed_summary)
-                "forced" -> stringResource(id = R.string.feature_status_forced_summary)
-                else -> stringResource(id = R.string.settings_enable_avc_spoof_summary)
-            }
-            SwitchItem(
-                icon = Icons.Filled.Shield,
-                title = stringResource(id = R.string.settings_enable_avc_spoof),
-                summary = avcSpoofSummary,
-                checked = isAvcSpoofEnabled,
-                enabled = avcSpoofSupported,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) { checked ->
-                val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-                if (Natives.setAvcSpoofEnabled(checked)) {
-                    execKsud("feature save", true)
-                    prefsLocal.edit { putInt("avc_spoof_mode", if (checked) 0 else 2) }
-                    isAvcSpoofEnabled = checked
-                }
+        var isAvcSpoofEnabled by rememberSaveable {
+            mutableStateOf(Natives.isAvcSpoofEnabled())
+        }
+        val avcSpoofSummary = when (avcSpoofStatus) {
+            "unsupported" -> stringResource(id = R.string.feature_status_unsupported_summary)
+            "managed" -> stringResource(id = R.string.feature_status_managed_summary)
+            "forced" -> stringResource(id = R.string.feature_status_forced_summary)
+            else -> stringResource(id = R.string.settings_enable_avc_spoof_summary)
+        }
+        SwitchItem(
+            icon = Icons.Filled.Shield,
+            title = stringResource(id = R.string.settings_enable_avc_spoof),
+            summary = avcSpoofSummary,
+            checked = isAvcSpoofEnabled,
+            enabled = avcSpoofSupported,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupBottomShape
+        ) { checked ->
+            val prefsLocal = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            if (Natives.setAvcSpoofEnabled(checked)) {
+                execKsud("feature save", true)
+                prefsLocal.edit { putInt("avc_spoof_mode", if (checked) 0 else 2) }
+                isAvcSpoofEnabled = checked
             }
         }
     }
@@ -476,6 +471,7 @@ private fun SecurityCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isGkiKernel = remember { getKernelVersion().isGKI() }
+    var isSelinuxPermissive by remember { mutableStateOf(getSelinuxEnforce() == false) }
     var susfsAlreadySupported by remember { mutableStateOf(false) }
     var susfsGuardLkmLoaded by remember { mutableStateOf(false) }
     var susfsLoadInProgress by remember { mutableStateOf(false) }
@@ -595,108 +591,104 @@ private fun SecurityCard(
         }
     }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            var isSelinuxPermissive by rememberSaveable {
-                mutableStateOf(getSelinuxEnforce() == false)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        SectionTitle(stringResource(R.string.settings_system_management))
+        SwitchItem(
+            icon = Icons.Filled.Security,
+            title = stringResource(R.string.set_selinux),
+            summary = stringResource(R.string.set_selinux_summary),
+            checked = isSelinuxPermissive,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupTopShape
+        ) { checked ->
+            val shouldEnforce = !checked
+            if (setSelinuxEnforce(shouldEnforce)) {
+                isSelinuxPermissive = !shouldEnforce
             }
+        }
 
-            SwitchItem(
-                icon = Icons.Filled.Security,
-                title = stringResource(R.string.set_selinux),
-                summary = stringResource(R.string.set_selinux_summary),
-                checked = isSelinuxPermissive,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) { checked ->
-                val shouldEnforce = !checked
-                if (setSelinuxEnforce(shouldEnforce)) {
-                    isSelinuxPermissive = !shouldEnforce
-                }
-            }
-
-            if (isGkiKernel) {
-                ListItem(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = !susfsLoadInProgress) { showSusfsLoadSheet = true },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { Icon(Icons.Filled.Memory, null) },
-                    headlineContent = {
-                        Text(
-                            text = stringResource(R.string.susfs_load_action),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    },
-                    supportingContent = {
-                        Text(stringResource(R.string.susfs_load_summary))
-                    }
-                )
-            }
-
-            ListItem(
+        if (isGkiKernel) {
+            CenteredListItem(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { navigator.navigate(AppProfileTemplateScreenDestination) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                leadingContent = { Icon(Icons.Filled.Fence, null) },
+                    .clip(SettingsGroupMiddleShape)
+                    .clickable(enabled = !susfsLoadInProgress) { showSusfsLoadSheet = true },
+                colors = switchItemColors(checked = false),
+                leadingContent = { Icon(Icons.Filled.Memory, null) },
                 headlineContent = {
                     Text(
-                        text = stringResource(R.string.settings_profile_template),
+                        text = stringResource(R.string.susfs_load_action),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                 },
                 supportingContent = {
-                    Text(stringResource(R.string.settings_profile_template_summary))
+                    Text(stringResource(R.string.susfs_load_summary))
                 }
             )
+        }
 
-            ListItem(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { navigator.navigate(BackupRestoreScreenDestination) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                leadingContent = { Icon(Icons.Filled.Backup, null) },
-                headlineContent = {
-                    Text(
-                        text = stringResource(R.string.backup_restore),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            )
+        CenteredListItem(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(SettingsGroupMiddleShape)
+                .clickable { navigator.navigate(AppProfileTemplateScreenDestination) },
+            colors = switchItemColors(checked = false),
+            leadingContent = { Icon(Icons.Filled.Fence, null) },
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.settings_profile_template),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            supportingContent = {
+                Text(stringResource(R.string.settings_profile_template_summary))
+            }
+        )
 
-            ListItem(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { navigator.navigate(DeveloperScreenDestination) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                leadingContent = { Icon(Icons.Filled.DeveloperBoard, null) },
-                headlineContent = {
-                    Text(
-                        text = stringResource(R.string.developer),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            )
-
-            if (Natives.isLkmMode && !Natives.isLateLoadMode) {
-                UninstallItem(
-                    navigator = navigator,
-                    withLoading = { loadingDialog.withLoading(it) },
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+        CenteredListItem(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(SettingsGroupMiddleShape)
+                .clickable { navigator.navigate(BackupRestoreScreenDestination) },
+            colors = switchItemColors(checked = false),
+            leadingContent = { Icon(Icons.Filled.Backup, null) },
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.backup_restore),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
+        )
+
+        val showUninstall = Natives.isLkmMode && !Natives.isLateLoadMode
+        CenteredListItem(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(if (showUninstall) SettingsGroupMiddleShape else SettingsGroupBottomShape)
+                .clickable { navigator.navigate(DeveloperScreenDestination) },
+            colors = switchItemColors(checked = false),
+            leadingContent = { Icon(Icons.Filled.DeveloperBoard, null) },
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.developer),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        )
+
+        if (showUninstall) {
+            UninstallItem(
+                navigator = navigator,
+                withLoading = { loadingDialog.withLoading(it) },
+                modifier = Modifier.fillMaxWidth().clip(SettingsGroupBottomShape)
+            )
         }
     }
 
@@ -727,7 +719,7 @@ private fun SecurityCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SusfsLoadBottomSheet(
     loading: Boolean,
@@ -758,28 +750,16 @@ private fun SusfsLoadBottomSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            ListItem(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .toggleable(
-                        value = autoLoadEnabled,
-                        enabled = !autoLoadUpdating,
-                        role = Role.Switch,
-                        onValueChange = onAutoLoadChanged
-                    ),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                headlineContent = { Text(stringResource(R.string.susfs_auto_load)) },
-                supportingContent = { Text(stringResource(R.string.susfs_auto_load_summary)) },
-                trailingContent = {
-                    Switch(
-                        checked = autoLoadEnabled,
-                        enabled = !autoLoadUpdating,
-                        onCheckedChange = onAutoLoadChanged
-                    )
-                }
+            SwitchItem(
+                title = stringResource(R.string.susfs_auto_load),
+                summary = stringResource(R.string.susfs_auto_load_summary),
+                checked = autoLoadEnabled,
+                enabled = !autoLoadUpdating,
+                modifier = Modifier.fillMaxWidth(),
+                onCheckedChange = onAutoLoadChanged,
             )
             Button(
+                shapes = ButtonDefaults.shapes(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .alpha(if (susfsAlreadySupported && !susfsGuardLkmLoaded) 0.55f else 1f),
@@ -802,6 +782,7 @@ private fun SusfsLoadBottomSheet(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppSettingsCard(
     navigator: DestinationsNavigator,
@@ -813,212 +794,193 @@ private fun AppSettingsCard(
     context: Context,
     isUnrooted: Boolean
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        SectionTitle(stringResource(R.string.settings_manager))
+        var checkUpdate by rememberSaveable {
+            mutableStateOf(prefs.getBoolean("check_update", true))
+        }
+
+        SwitchItem(
+            icon = Icons.Filled.Update,
+            title = stringResource(R.string.settings_check_update),
+            summary = stringResource(R.string.settings_check_update_summary),
+            checked = checkUpdate,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupTopShape
         ) {
-            var checkUpdate by rememberSaveable {
-                mutableStateOf(prefs.getBoolean("check_update", true))
-            }
+            prefs.edit { putBoolean("check_update", it) }
+            checkUpdate = it
+        }
 
-            SwitchItem(
-                icon = Icons.Filled.Update,
-                title = stringResource(R.string.settings_check_update),
-                summary = stringResource(R.string.settings_check_update_summary),
-                checked = checkUpdate,
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ) {
-                prefs.edit { putBoolean("check_update", it) }
-                checkUpdate = it
-            }
+        var requireBiometric by rememberSaveable {
+            mutableStateOf(prefs.getBoolean("enable_biometric_lock", false))
+        }
+        var appLockTimeout by rememberSaveable {
+            mutableStateOf(prefs.getLong("app_lock_timeout", 60000L))
+        }
+        var showTimeoutMenu by remember { mutableStateOf(false) }
 
-            var requireBiometric by rememberSaveable {
-                mutableStateOf(prefs.getBoolean("enable_biometric_lock", false))
-            }
-            var appLockTimeout by rememberSaveable {
-                mutableStateOf(prefs.getLong("app_lock_timeout", 60000L))
-            }
-            var showTimeoutMenu by remember { mutableStateOf(false) }
+        val timeoutOptions = remember {
+            listOf(
+                0L to R.string.settings_app_lock_timeout_immediate,
+                60000L to R.string.settings_app_lock_timeout_1m,
+                300000L to R.string.settings_app_lock_timeout_5m
+            )
+        }
 
-            val timeoutOptions = remember {
-                listOf(
-                    0L to R.string.settings_app_lock_timeout_immediate,
-                    60000L to R.string.settings_app_lock_timeout_1m,
-                    300000L to R.string.settings_app_lock_timeout_5m
-                )
+        val timeoutLabelRes = timeoutOptions.find { it.first == appLockTimeout }?.second
+            ?: R.string.settings_app_lock_timeout_1m
+        val timeoutLabel = stringResource(timeoutLabelRes)
+        val onRequireBiometricChange: (Boolean) -> Unit = { newValue ->
+            if (newValue && !(context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceSecure) {
+                Toast.makeText(context, context.getString(R.string.settings_app_lock_no_credential), Toast.LENGTH_SHORT).show()
+            } else {
+                requireBiometric = newValue
+                prefs.edit { putBoolean("enable_biometric_lock", newValue) }
             }
+        }
 
-            val timeoutLabelRes = timeoutOptions.find { it.first == appLockTimeout }?.second
-                ?: R.string.settings_app_lock_timeout_1m
-            val timeoutLabel = stringResource(timeoutLabelRes)
-            val onRequireBiometricChange: (Boolean) -> Unit = { newValue ->
-                if (newValue && !(context.getSystemService(Context.KEYGUARD_SERVICE) as android.app.KeyguardManager).isDeviceSecure) {
-                    Toast.makeText(context, context.getString(R.string.settings_app_lock_no_credential), Toast.LENGTH_SHORT).show()
-                } else {
-                    requireBiometric = newValue
-                    prefs.edit { putBoolean("enable_biometric_lock", newValue) }
-                }
-            }
-
-            ListItem(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .toggleable(
-                        value = requireBiometric,
-                        role = Role.Switch,
-                        onValueChange = onRequireBiometricChange
-                    ),
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    leadingContent = { Icon(Icons.Filled.Lock, null) },
-                    headlineContent = {
-                        Text(
-                            text = stringResource(R.string.settings_app_lock),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    },
-                    supportingContent = {
-                        Column(modifier = Modifier.animateContentSize()) {
-                            Text(stringResource(R.string.settings_app_lock_summary))
-                            if (requireBiometric) {
-                                Box {
-                                    Text(
-                                        text = "${stringResource(R.string.settings_app_lock_timeout)}: $timeoutLabel",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .padding(top = 4.dp)
-                                            .clickable { showTimeoutMenu = true }
-                                            .padding(vertical = 4.dp)
-                                    )
-                                    DropdownMenu(
-                                        expanded = showTimeoutMenu,
-                                        onDismissRequest = { showTimeoutMenu = false }
-                                    ) {
-                                        timeoutOptions.forEach { (time, stringRes) ->
-                                            DropdownMenuItem(
-                                                text = { Text(stringResource(stringRes)) },
-                                                trailingIcon = {
-                                                    Icon(
-                                                        imageVector = if (appLockTimeout == time) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
-                                                        contentDescription = null,
-                                                        tint = if (appLockTimeout == time) androidx.compose.material3.MaterialTheme.colorScheme.primary else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                },
-                                                onClick = {
-                                                    appLockTimeout = time
-                                                    prefs.edit { putLong("app_lock_timeout", time) }
-                                                    showTimeoutMenu = false
-                                                }
+        SwitchItem(
+            icon = Icons.Filled.Lock,
+            title = stringResource(R.string.settings_app_lock),
+            checked = requireBiometric,
+            modifier = Modifier.fillMaxWidth(),
+            shape = SettingsGroupMiddleShape,
+            supportingContent = {
+                Column(modifier = Modifier.animateContentSize()) {
+                    Text(stringResource(R.string.settings_app_lock_summary))
+                    if (requireBiometric) {
+                        Box {
+                            FilledTonalButton(
+                                onClick = { showTimeoutMenu = true },
+                                shapes = ButtonDefaults.shapes(),
+                                modifier = Modifier.padding(top = 4.dp)
+                            ) {
+                                Text("${stringResource(R.string.settings_app_lock_timeout)}: $timeoutLabel")
+                            }
+                            DropdownMenu(
+                                expanded = showTimeoutMenu,
+                                onDismissRequest = { showTimeoutMenu = false }
+                            ) {
+                                timeoutOptions.forEach { (time, stringRes) ->
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(stringRes)) },
+                                        trailingIcon = {
+                                            Icon(
+                                                imageVector = if (appLockTimeout == time) Icons.Filled.RadioButtonChecked else Icons.Filled.RadioButtonUnchecked,
+                                                contentDescription = null,
+                                                tint = if (appLockTimeout == time) androidx.compose.material3.MaterialTheme.colorScheme.primary else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                        },
+                                        onClick = {
+                                            appLockTimeout = time
+                                            prefs.edit { putLong("app_lock_timeout", time) }
+                                            showTimeoutMenu = false
                                         }
-                                    }
+                                    )
                                 }
                             }
                         }
-                    },
-                    trailingContent = {
-                        Switch(
-                            checked = requireBiometric,
-                            onCheckedChange = onRequireBiometricChange
-                        )
                     }
-                )
-
-
-            ListItem(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { navigator.navigate(CustomizationScreenDestination) },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                leadingContent = { Icon(Icons.Filled.Palette, null) },
-                headlineContent = {
-                    Text(
-                        text = stringResource(R.string.customization),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
                 }
-            )
+            },
+            onCheckedChange = onRequireBiometricChange
+        )
 
-            var showBottomsheet by remember { mutableStateOf(false) }
 
-            ListItem(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { showBottomsheet = true },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                leadingContent = { Icon(Icons.Filled.BugReport, null) },
-                headlineContent = {
-                        Text(
-                            text = stringResource(
-                                if (isUnrooted) R.string.export_log_unrooted else R.string.export_log
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                }
-            )
-
-            if (showBottomsheet) {
-                ExportLogBottomSheet(
-                    onDismiss = { showBottomsheet = false },
-                    onSave = {
-                        val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH_mm")
-                        val current = LocalDateTime.now().format(formatter)
-                        exportBugreportLauncher.launch("KernelSU_Next_bugreport_${current}.tar.gz")
-                        showBottomsheet = false
-                    },
-                    onShare = {
-                        scope.launch {
-                            val bugreport = loadingDialog.withLoading {
-                                withContext(Dispatchers.IO) {
-                                    if (isUnrooted) {
-                                        getBugreportFileUnrooted(context)
-                                    } else {
-                                        getBugreportFile(context)
-                                    }
-                                }
-                            }
-                            val uri: Uri = FileProvider.getUriForFile(
-                                context,
-                                "${BuildConfig.APPLICATION_ID}.fileprovider",
-                                bugreport
-                            )
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                putExtra(Intent.EXTRA_STREAM, uri)
-                                setDataAndType(uri, "application/gzip")
-                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            }
-                            context.startActivity(
-                                Intent.createChooser(shareIntent, context.getString(R.string.send_log))
-                            )
-                        }
-                        showBottomsheet = false
-                    }
+        CenteredListItem(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(SettingsGroupMiddleShape)
+                .clickable { navigator.navigate(CustomizationScreenDestination) },
+            colors = switchItemColors(checked = false),
+            leadingContent = { Icon(Icons.Filled.Palette, null) },
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.customization),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
+        )
 
-            ListItem(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { aboutDialog.show() },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                leadingContent = { Icon(Icons.Filled.ContactPage, null) },
-                headlineContent = {
+        var showBottomsheet by remember { mutableStateOf(false) }
+
+        CenteredListItem(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(SettingsGroupMiddleShape)
+                .clickable { showBottomsheet = true },
+            colors = switchItemColors(checked = false),
+            leadingContent = { Icon(Icons.Filled.BugReport, null) },
+            headlineContent = {
                     Text(
-                        text = stringResource(R.string.about),
+                        text = stringResource(
+                            if (isUnrooted) R.string.export_log_unrooted else R.string.export_log
+                        ),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
+            }
+        )
+
+        if (showBottomsheet) {
+            ExportLogBottomSheet(
+                onDismiss = { showBottomsheet = false },
+                onSave = {
+                    val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH_mm")
+                    val current = LocalDateTime.now().format(formatter)
+                    exportBugreportLauncher.launch("KernelSU_Next_bugreport_${current}.tar.gz")
+                    showBottomsheet = false
+                },
+                onShare = {
+                    scope.launch {
+                        val bugreport = loadingDialog.withLoading {
+                            withContext(Dispatchers.IO) {
+                                if (isUnrooted) {
+                                    getBugreportFileUnrooted(context)
+                                } else {
+                                    getBugreportFile(context)
+                                }
+                            }
+                        }
+                        val uri: Uri = FileProvider.getUriForFile(
+                            context,
+                            "${BuildConfig.APPLICATION_ID}.fileprovider",
+                            bugreport
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            setDataAndType(uri, "application/gzip")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(
+                            Intent.createChooser(shareIntent, context.getString(R.string.send_log))
+                        )
+                    }
+                    showBottomsheet = false
                 }
             )
         }
+
+        CenteredListItem(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(SettingsGroupBottomShape)
+                .clickable { aboutDialog.show() },
+            colors = switchItemColors(checked = false),
+            leadingContent = { Icon(Icons.Filled.ContactPage, null) },
+            headlineContent = {
+                Text(
+                    text = stringResource(R.string.about),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        )
     }
 }
 
@@ -1046,7 +1008,7 @@ private fun ExportLogBottomSheet(
                             onClick = onSave,
                             modifier = Modifier.size(56.dp).clip(CircleShape)
                         ) {
-                            Icon(Icons.Filled.Save, contentDescription = null)
+                            Icon(Icons.Filled.Save, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                         Text(
                             text = stringResource(id = R.string.save_log),
@@ -1069,7 +1031,7 @@ private fun ExportLogBottomSheet(
                             onClick = onShare,
                             modifier = Modifier.size(56.dp).clip(CircleShape)
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = null)
+                            Icon(Icons.Filled.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                         Text(
                             text = stringResource(id = R.string.send_log),
@@ -1125,9 +1087,9 @@ fun UninstallItem(
         }
     }
     val uninstall = stringResource(id = R.string.settings_uninstall)
-    ListItem(
+    CenteredListItem(
         modifier = modifier.clickable { uninstallDialog.show() },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        colors = switchItemColors(checked = false),
         leadingContent = { Icon(Icons.Filled.Delete, uninstall) },
         headlineContent = {
             Text(
@@ -1158,39 +1120,88 @@ enum class UninstallType(val title: Int, val message: Int, val icon: ImageVector
     NONE(0, 0, Icons.Filled.Delete)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun rememberUninstallDialog(onSelected: (UninstallType) -> Unit): DialogHandle {
     return rememberCustomDialog { dismiss ->
         val options = listOf(
-            // UninstallType.TEMPORARY,
             UninstallType.PERMANENT,
             UninstallType.RESTORE_STOCK_IMAGE
         )
-        val listOptions = options.map {
-            ListOption(
-                titleText = stringResource(it.title),
-                subtitleText = if (it.message != 0) stringResource(it.message) else null,
-                icon = IconSource(it.icon)
-            )
-        }
-
-        var selection = UninstallType.NONE
-        ListDialog(
-            state = rememberUseCaseState(visible = true, onFinishedRequest = {
-                if (selection != UninstallType.NONE) {
-                    onSelected(selection)
+        var selection by rememberSaveable { mutableStateOf<UninstallType?>(null) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_uninstall),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    options.forEachIndexed { index, option ->
+                        val selected = selection == option
+                        CenteredListItem(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(stackShape(index, options.size))
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { selection = option },
+                                ),
+                            colors = switchItemColors(
+                                checked = selected,
+                                uncheckedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            ),
+                            leadingContent = { Icon(option.icon, contentDescription = null) },
+                            headlineContent = {
+                                Text(
+                                    text = stringResource(option.title),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            },
+                            supportingContent = { Text(stringResource(option.message)) },
+                            trailingContent = {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
-            }, onCloseRequest = {
-                dismiss()
-            }),
-            header = Header.Default(title = stringResource(R.string.settings_uninstall)),
-            selection = ListSelection.Single(
-                showRadioButtons = false,
-                options = listOptions,
-            ) { index, _ ->
-                selection = options[index]
-            }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        selection?.let {
+                            dismiss()
+                            onSelected(it)
+                        }
+                    },
+                    enabled = selection != null,
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = dismiss, shapes = ButtonDefaults.shapes()) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
         )
     }
 }
@@ -1200,15 +1211,13 @@ fun rememberUninstallDialog(onSelected: (UninstallType) -> Unit): DialogHandle {
 private fun TopBar(
     scrollBehavior: TopAppBarScrollBehavior? = null,
 ) {
-    TopAppBar(
+    AppTopBar(
         title = {
             Text(
                 text = stringResource(R.string.settings),
-                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Black,
             )
         },
-        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         scrollBehavior = scrollBehavior
     )
 }

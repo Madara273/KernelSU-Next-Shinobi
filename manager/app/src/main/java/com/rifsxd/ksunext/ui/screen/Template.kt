@@ -1,5 +1,7 @@
 package com.rifsxd.ksunext.ui.screen
 
+import com.rifsxd.ksunext.ui.navigation.*
+
 import android.content.ClipData
 import android.widget.Toast
 import androidx.compose.animation.*
@@ -7,7 +9,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.graphics.Shape
+import com.rifsxd.ksunext.ui.component.AppTopBar
+import com.rifsxd.ksunext.ui.component.stackShape
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material.icons.Icons
@@ -16,9 +21,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
@@ -33,15 +39,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.dropUnlessResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.dergoogler.mmrl.ui.component.LabelItem
-import com.dergoogler.mmrl.ui.component.LabelItemDefaults
-import com.ramcosta.composedestinations.annotation.Destination
-import com.ramcosta.composedestinations.annotation.RootGraph
-import com.ramcosta.composedestinations.generated.destinations.TemplateEditorScreenDestination
-import com.ramcosta.composedestinations.navigation.DestinationsNavigator
-import com.ramcosta.composedestinations.result.ResultRecipient
-import com.ramcosta.composedestinations.result.getOr
+import com.rifsxd.ksunext.ui.component.LabelItem
+import com.rifsxd.ksunext.ui.component.LabelItemDefaults
+import com.rifsxd.ksunext.ui.component.CenteredListItem
 import com.rifsxd.ksunext.R
+import com.rifsxd.ksunext.ui.component.ExpressivePullToRefreshBox
 import com.rifsxd.ksunext.ui.viewmodel.TemplateViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -52,15 +54,15 @@ import kotlinx.coroutines.launch
  */
 
 @OptIn(ExperimentalMaterialApi::class, ExperimentalMaterial3Api::class)
-@Destination<RootGraph>
 @Composable
 fun AppProfileTemplateScreen(
     navigator: DestinationsNavigator,
-    resultRecipient: ResultRecipient<TemplateEditorScreenDestination, Boolean>
+    editorResult: Boolean?,
+    onEditorResultHandled: () -> Unit,
 ) {
     val viewModel = viewModel<TemplateViewModel>()
     val scope = rememberCoroutineScope()
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior(rememberTopAppBarState())
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     // Bottom bar scroll tracking
     val bottomBarScrollState = LocalScrollState.current
     val bottomBarScrollConnection = if (bottomBarScrollState != null) {
@@ -79,9 +81,13 @@ fun AppProfileTemplateScreen(
     }
 
     // handle result from TemplateEditorScreen, refresh if needed
-    resultRecipient.onNavResult { result ->
-        if (result.getOr { false }) {
-            scope.launch { viewModel.fetchTemplates() }
+    val isTabActive = LocalNavigationTabActive.current
+    LaunchedEffect(editorResult, isTabActive) {
+        if (isTabActive && editorResult != null) {
+            if (editorResult) {
+                scope.launch { viewModel.fetchTemplates() }
+            }
+            onEditorResultHandled()
         }
     }
 
@@ -147,7 +153,7 @@ fun AppProfileTemplateScreen(
         floatingActionButton = {},
         contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     ) { innerPadding ->
-        PullToRefreshBox(
+        ExpressivePullToRefreshBox(
             modifier = Modifier.padding(innerPadding),
             isRefreshing = viewModel.isRefreshing,
             onRefresh = {
@@ -173,12 +179,27 @@ fun AppProfileTemplateScreen(
                             modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
                         }
                     },
-                contentPadding = PaddingValues(
-                    bottom = 16.dp + navBarPadding
-                )
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + navBarPadding),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(viewModel.templateList, key = { it.id }) { app ->
-                    TemplateItem(navigator, app)
+                val templates = viewModel.templateList
+                if (templates.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier.fillParentMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = stringResource(R.string.app_profile_template_empty),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(templates, key = { _, template -> template.id }) { index, app ->
+                        TemplateItem(navigator, app, stackShape(index, templates.size))
+                    }
                 }
             }
         }
@@ -189,16 +210,19 @@ fun AppProfileTemplateScreen(
 @Composable
 private fun TemplateItem(
     navigator: DestinationsNavigator,
-    template: TemplateViewModel.TemplateInfo
+    template: TemplateViewModel.TemplateInfo,
+    shape: Shape
 ) {
-    ListItem(
+    CenteredListItem(
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
         modifier = Modifier
+            .clip(shape)
             .clickable {
                 navigator.navigate(TemplateEditorScreenDestination(template, !template.local))
             },
         headlineContent = { Text(
             text = template.name,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold,
         ) },
         supportingContent = {
@@ -213,7 +237,8 @@ private fun TemplateItem(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     LabelItem(
                         text = "UID: ${template.uid}"
@@ -264,11 +289,10 @@ private fun TopBar(
     onCreate: () -> Unit = {},
     scrollBehavior: TopAppBarScrollBehavior? = null
 ) {
-    TopAppBar(
+    AppTopBar(
         title = {
             Text(
                 text = stringResource(R.string.settings_profile_template),
-                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Black,
             )
         },
@@ -312,7 +336,6 @@ private fun TopBar(
                 }
             }
         },
-        windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
         scrollBehavior = scrollBehavior
     )
 }
