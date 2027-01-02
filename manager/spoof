@@ -4,11 +4,17 @@
 word1=$(tr -dc 'a-z' </dev/urandom | head -c6)
 word2=$(tr -dc 'a-z' </dev/urandom | head -c6)
 word3=$(tr -dc 'a-z' </dev/urandom | head -c6)
+ksud_lib="lib$(tr -dc 'a-z' </dev/urandom | head -c8).so"
+jni_name=$(tr -dc 'a-z' </dev/urandom | head -c8)
+adbroot_name=$(tr -dc 'a-z' </dev/urandom | head -c8)
 
 echo "Generated words:"
 echo "com     -> $word1"
 echo "rifsxd  -> $word2"
 echo "ksunext -> $word3"
+echo "libksud.so -> $ksud_lib"
+echo "libkernelsu.so -> lib$jni_name.so"
+echo "libadbroot.so -> lib$adbroot_name.so"
 echo ""
 
 # Export variables for use in find -exec
@@ -23,7 +29,19 @@ find . -depth -type d -name 'ksunext' -execdir mv {} "$word3" \;
 find . -type f -exec sed -i \
     -e "s/com\.rifsxd\.ksunext/$word1.$word2.$word3/g" \
     -e "s/com\/rifsxd\/ksunext/$word1\/$word2\/$word3/g" \
-    -e "s/com_rifsxd_ksunext/${word1}_${word2}_${word3}/g" {} +
+    -e "s/com_rifsxd_ksunext/${word1}_${word2}_${word3}/g" \
+    -e "s/libksud\.so/$ksud_lib/g" \
+    -e "s/libadbroot\.so/lib$adbroot_name.so/g" \
+    -e "s/System\.loadLibrary(\"kernelsu\")/System.loadLibrary(\"$jni_name\")/g" {} +
+
+# Match the CMake output names to the references renamed above
+if [ -f "./app/src/main/cpp/CMakeLists.txt" ]; then
+    cat >> ./app/src/main/cpp/CMakeLists.txt <<EOF
+
+set_target_properties(kernelsu PROPERTIES OUTPUT_NAME $jni_name)
+set_target_properties(adbroot PROPERTIES OUTPUT_NAME $adbroot_name)
+EOF
+fi
 
 # Append '-spoofed' to managerVersionName in build.gradle.kts
 if [ -f "./build.gradle.kts" ]; then
@@ -34,6 +52,26 @@ fi
 if [ -f "./app/build.gradle.kts" ]; then
     sed -i '/val managerVersionName:/a val managerVersionNameSpoofed = "${managerVersionName}-spoofed"' ./app/build.gradle.kts
     sed -i 's/outputFileName = "KernelSU_Next_${managerVersionName}_${managerVersionCode}-\$name.apk"/outputFileName = "KernelSU_Next_${managerVersionNameSpoofed}_${managerVersionCode}-\$name.apk"/' ./app/build.gradle.kts
+fi
+
+
+# ksud is copied into jniLibs as libksud.so after this script, so rename it at build time
+if [ -f "./app/build.gradle.kts" ]; then
+    cat >> ./app/build.gradle.kts <<EOF
+
+tasks.register("renameKsud") {
+    val jniLibs = file("src/main/jniLibs")
+    doLast {
+        jniLibs.walk().filter { it.name == "libksud.so" }.toList().forEach {
+            check(it.renameTo(it.resolveSibling("$ksud_lib"))) { "Failed to rename \$it" }
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn("renameKsud")
+}
+EOF
 fi
 
 echo "Done."

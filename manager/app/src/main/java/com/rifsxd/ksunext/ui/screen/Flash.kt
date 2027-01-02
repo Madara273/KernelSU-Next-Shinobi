@@ -7,6 +7,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.os.Parcelable
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,15 +44,14 @@ import com.rifsxd.ksunext.ui.component.LogOutput
 import com.rifsxd.ksunext.ui.component.rememberConfirmDialog
 import com.rifsxd.ksunext.ui.util.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import org.json.JSONArray
-import java.io.BufferedInputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
-import java.util.zip.ZipInputStream
 
 enum class FlashingStatus {
     FLASHING,
@@ -81,6 +81,41 @@ fun flashModulesSequentially(
         }
     }
     return FlashResult(0, "", needsReboot)
+}
+
+@Composable
+fun ExternalZipScreen(navigator: DestinationsNavigator, uris: List<Uri>) {
+    val context = LocalContext.current
+    val result by produceState<Pair<FlashIt, String?>?>(initialValue = null, uris) {
+        value = withContext(Dispatchers.IO) {
+            val flashIt = if (uris.size == 1 && ZipUtils.isAnyKernel3Zip(context, uris.first())) {
+                FlashIt.FlashAnyKernel(uris.first())
+            } else {
+                FlashIt.FlashModules(uris)
+            }
+            val fileName = if (uris.size == 1) {
+                try {
+                    uris.first().getFileName(context).takeIf { it.isNotBlank() }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w("ExternalZipScreen", "Could not read ZIP display name", error)
+                    null
+                }
+            } else {
+                null
+            }
+            flashIt to fileName
+        }
+    }
+    result?.let { (flashIt, fileName) ->
+        LaunchedEffect(fileName) {
+            if (fileName != null) {
+                context.findActivity()?.setRecentsLabel("${context.getString(R.string.flashing)} | $fileName")
+            }
+        }
+        FlashScreen(navigator, flashIt)
+    }
 }
 
 /**
@@ -344,24 +379,20 @@ fun Uri.getModuleMetadata(context: Context): ModuleMetadata {
     val properties = mutableMapOf<String, String>()
 
     try {
-        context.contentResolver.openInputStream(this)?.use { inputStream ->
-            ZipInputStream(BufferedInputStream(inputStream)).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (!entry.isDirectory && entry.name == "module.prop") {
-                        zip.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                            lines.forEach { line ->
-                                val trimmed = line.trim()
-                                if (trimmed.isEmpty() || trimmed.startsWith("#") || !trimmed.contains("=")) return@forEach
-                                val (key, value) = trimmed.split("=", limit = 2)
-                                properties[key.trim()] = value.trim()
-                            }
-                        }
-                        break
-                    }
-                    entry = zip.nextEntry
-                }
+        // Reading the zip's central directory needs a seekable file
+        val copy = File.createTempFile("metadata", ".zip", context.cacheDir)
+        try {
+            context.contentResolver.openInputStream(this)?.use { input ->
+                copy.outputStream().use { input.copyTo(it) }
             }
+            ZipUtils.readEntry(copy, "module.prop")?.decodeToString()?.lineSequence()?.forEach { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#") || !trimmed.contains("=")) return@forEach
+                val (key, value) = trimmed.split("=", limit = 2)
+                properties[key.trim()] = value.trim()
+            }
+        } finally {
+            copy.delete()
         }
     } catch (ignored: Exception) {
     }
